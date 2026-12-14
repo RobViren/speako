@@ -58,7 +58,7 @@ impl Voice {
         if b.len() != 510 * 256 * 4 {
             return Err(crate::bad(format!("voice pack is {} bytes, expected {}", b.len(), 510 * 256 * 4)));
         }
-        let v: Vec<f32> = b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let v: Vec<f32> = b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
         if !v.iter().all(|x| x.is_finite()) {
             return Err(crate::bad("voice pack holds non-finite values"));
         }

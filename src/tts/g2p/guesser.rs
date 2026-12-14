@@ -283,7 +283,7 @@ impl Guesser {
             for _ in 0..nd {
                 count *= r.i32()? as usize;
             }
-            let v = r.take(count * 2)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let v = r.take(count * 2)?.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
             t.insert(name, (v, count));
         }
         let get = |n: &str| t.get(n).map(|x| &x.0).ok_or_else(|| crate::bad(format!("guesser: missing {n}")));

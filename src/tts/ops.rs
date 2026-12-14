@@ -41,11 +41,11 @@ unsafe fn exp_poly(x: F8) -> F8 {
         let x4 = mul(x2, x2);
         let e = fma(
             x4,
-            fma(set(0.000198527617612853646278381), x, set(0.00139304355252534151077271)),
+            fma(set(0.000_198_527_62), x, set(0.001_393_043_6)),
             fma(
                 x2,
-                fma(set(0.00833336077630519866943359), x, set(0.0416664853692054748535156)),
-                fma(set(0.166666671633720397949219), x, set(0.5)),
+                fma(set(0.008_333_361), x, set(0.041_666_485)),
+                fma(set(0.166_666_67), x, set(0.5)),
             ),
         );
         fma(e, x2, x)
@@ -56,10 +56,10 @@ unsafe fn exp_poly(x: F8) -> F8 {
 unsafe fn exp_q(x: F8) -> (__m256i, F8) {
     unsafe {
         let half = _mm256_or_ps(set(0.5), _mm256_and_ps(x, set(-0.0)));
-        let q = _mm256_cvttps_epi32(fma(x, set(1.442695040888963407359924681), half));
+        let q = _mm256_cvttps_epi32(fma(x, set(std::f32::consts::LOG2_E), half));
         let qf = _mm256_cvtepi32_ps(q);
-        let r = fma(qf, set(-0.693145751953125), x);
-        (q, fma(qf, set(-1.428606765330187045e-6), r))
+        let r = fma(qf, set(-0.693_145_75), x);
+        (q, fma(qf, set(-1.428_606_8e-6), r))
     }
 }
 
@@ -89,7 +89,7 @@ unsafe fn hexpm1(x: F8) -> F8 {
         let y = exp_poly(r);
         let abs = _mm256_andnot_ps(set(-0.0), x);
         let big = sub(load_exp_short_range(add(y, set(1.0)), q), set(1.0));
-        let z = _mm256_blendv_ps(big, y, _mm256_cmp_ps::<_CMP_LT_OQ>(abs, set(0.346573590279972654708616)));
+        let z = _mm256_blendv_ps(big, y, _mm256_cmp_ps::<_CMP_LT_OQ>(abs, set(0.346_573_6)));
         _mm256_blendv_ps(z, set(-1.0), _mm256_cmp_ps::<_CMP_LT_OQ>(x, set(-104.0)))
     }
 }
@@ -101,7 +101,7 @@ pub unsafe fn htanh(x: F8) -> F8 {
         let abs = _mm256_xor_ps(x, sign);
         let y = hexpm1(mul(abs, set(2.0)));
         let z =
-            _mm256_blendv_ps(div(y, add(y, set(2.0))), set(1.0), _mm256_cmp_ps::<_CMP_GT_OQ>(abs, set(18.714973875)));
+            _mm256_blendv_ps(div(y, add(y, set(2.0))), set(1.0), _mm256_cmp_ps::<_CMP_GT_OQ>(abs, set(18.714_973)));
         _mm256_xor_ps(z, sign)
     }
 }
@@ -111,22 +111,22 @@ pub unsafe fn hsin(x: F8) -> F8 {
     unsafe {
         let abs = _mm256_andnot_ps(set(-0.0), x);
         let sign_x = _mm256_xor_ps(abs, x);
-        let q = _mm256_cvttps_epi32(fma(abs, set(0.31830988618379067153), set(0.5)));
+        let q = _mm256_cvttps_epi32(fma(abs, set(std::f32::consts::FRAC_1_PI), set(0.5)));
         let qf = _mm256_cvtepi32_ps(q);
         let mut r = fma(qf, set(-3.140625), abs);
-        r = fma(qf, set(-0.0009670257568359375), r);
-        r = fma(qf, set(-6.2771141529083251953e-7), r);
-        r = fma(qf, set(-1.2154201256553420762e-10), r);
+        r = fma(qf, set(-0.000_967_025_76), r);
+        r = fma(qf, set(-6.277_114e-7), r);
+        r = fma(qf, set(-1.215_420_1e-10), r);
         let qsign = _mm256_castsi256_ps(_mm256_slli_epi32::<31>(_mm256_and_si256(q, _mm256_set1_epi32(1))));
         let r = _mm256_xor_ps(r, _mm256_xor_ps(qsign, sign_x));
         let y = mul(r, r);
         fma(
             estrin4(
                 y,
-                -1.66666597127914428710938e-1,
-                8.33307858556509017944336e-3,
-                -1.981069071916863322258e-4,
-                2.6083159809786593541503e-6,
+                -1.666_666e-1,
+                8.333_079e-3,
+                -1.981_069e-4,
+                2.608_316e-6,
             ),
             mul(y, r),
             r,
@@ -613,8 +613,8 @@ pub fn conv_snake(
     let dd = d * m;
     let pad = d * (c.k - 1) / 2;
     let cout = round_up(c.cout, KM);
-    let mut n = round_up((48 + d - 1) / d, 8);
-    while d * n % 24 != 0 {
+    let mut n = round_up(48_usize.div_ceil(d), 8);
+    while !(d * n).is_multiple_of(24) {
         n += 8;
     }
     let cols = d * n;
@@ -842,7 +842,7 @@ impl Gemm {
 #[inline(always)]
 unsafe fn gelu(z: F8) -> F8 {
     unsafe {
-        let u = mul(set(0.7978845608), fma(mul(set(0.044715), z), mul(z, z), z));
+        let u = mul(set(0.797_884_6), fma(mul(set(0.044715), z), mul(z, z), z));
         mul(mul(set(0.5), z), add(set(1.0), htanh(u)))
     }
 }

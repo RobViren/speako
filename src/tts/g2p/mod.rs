@@ -173,7 +173,7 @@ fn int_words(s: &str) -> String {
         if n < 20 {
             return ONES[n].into();
         }
-        return format!("{}{}", TENS[n / 10], if n % 10 > 0 { format!(" {}", ONES[n % 10]) } else { String::new() });
+        return format!("{}{}", TENS[n / 10], if !n.is_multiple_of(10) { format!(" {}", ONES[n % 10]) } else { String::new() });
     }
     let rest = |r: &str| {
         let r = r.trim_start_matches('0');
@@ -498,7 +498,7 @@ fn to_k(l: &Lexicon, ipa: &str, unstressed: bool) -> Result<String, Unmappable> 
     for (a, b) in SEQ {
         s = s.replace(a, b);
     }
-    s = if unstressed { s.replace('ˈ', "").replace('ˌ', "") } else { restress(&s) };
+    s = if unstressed { s.replace(['ˈ', 'ˌ'], "") } else { restress(&s) };
     if s.chars().any(|c| c != ' ' && !l.vocab.contains(&c)) {
         return Err(Unmappable);
     }
@@ -746,7 +746,7 @@ fn nfc(l: &Lexicon, s: &str) -> String {
 }
 
 fn normalize_impl(l: &Lexicon, text: &str) -> String {
-    let t = nfc(l, text).replace('“', "\"").replace('”', "\"").replace('‘', "'").replace('’', "'");
+    let t = nfc(l, text).replace(['“', '”'], "\"").replace(['‘', '’'], "'");
     let mut t = markdown(&t);
     #[rustfmt::skip]
     const ABBREV: [(&str, &str); 8] = [
@@ -1542,7 +1542,7 @@ impl G2p {
             for p in parts {
                 let mut ps = p.ps;
                 if FUNCTION_TAGS.contains(&tag) && single && ps.chars().filter(|&c| VOWELS.contains(c)).count() == 1 {
-                    ps = ps.replace('ˈ', "").replace('ˌ', "");
+                    ps = ps.replace(['ˈ', 'ˌ'], "");
                 }
                 let mut alternatives: Vec<String> = Vec::new();
                 for a in p.alts.iter().filter_map(|a| self.k(a, false).ok()) {
