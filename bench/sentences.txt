@@ -1,0 +1,11 @@
+# Fixed bench set for `speako bench`: what an agent reads back to Rob. Do not edit; add a new file instead.
+Done.
+The build passed.
+I read the config file and found the problem in the thread pool.
+All forty seven tests pass, and the fuzzers found nothing new in ten minutes.
+Dr. Smith paid $1,234.56 on Jan. 5th at 10:30 a.m. for 3.5 GB of data.
+Check ~/Documents/context/coding.md, then run cargo build --release.
+NASA's CEO met the FBI in the 1990s; version v2.3.1 shipped in 2024.
+I changed three files. The download now checks each file's size and hash before it renames it into place, so a cut connection can never leave a broken model behind. The thread pool already parks when it is idle, so I left it alone. Next I will run the benchmarks and write the numbers into the readme.
+Should I push this to GitHub as well, or keep it on Catbox for now?
+The real time factor dropped from 0.21 to 0.18 after the attention change, which is about fifteen percent faster, and the first audio arrives in under two hundred milliseconds.

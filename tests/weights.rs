@@ -1,21 +1,18 @@
-//! Tests that need the model files. They use the config's weights_dir, else HearAndSpeak's cache (same layout),
-//! and pass with a note on stderr when neither holds every file.
+//! Tests that need the model files, all #[ignore]: cargo test --release -- --ignored. They use SPEAKO_MODEL_DIR or the
+//! config's weights_dir, else HearAndSpeak's cache (same layout), and fail when none holds every file.
 
 #![cfg(target_arch = "x86_64")]
 
 use speako::tts::FILES;
-use speako::{Config, Pool, Tts, Voice};
+use speako::{Config, Pool, Tts, Voice, Weights};
 use std::path::{Path, PathBuf};
 
-fn weights_dir() -> Option<PathBuf> {
+fn weights_dir() -> PathBuf {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let found = [Config::load().weights_dir, home.join(".local/share/hearandspeak")]
+    [Config::load().weights_dir, home.join(".local/share/hearandspeak")]
         .into_iter()
-        .find(|d| FILES.iter().all(|f| d.join(f).exists()));
-    if found.is_none() {
-        eprintln!("skipped: no complete weights dir; run `speako say hi` once to download them");
-    }
-    found
+        .find(|d| Weights::at(d.clone()).missing().is_empty())
+        .expect("no complete weights dir; run `speako say hi` once to download them")
 }
 
 fn load(dir: &Path) -> Tts {
@@ -35,8 +32,9 @@ fn phonemes_of(tts: &Tts, text: &str, word: &str) -> Vec<(String, String)> {
 }
 
 #[test]
+#[ignore]
 fn g2p_rules_parity_and_log() {
-    let Some(dir) = weights_dir() else { return };
+    let dir = weights_dir();
     let tmp = temp("g2p");
     let mut tts = load(&dir);
 
@@ -109,8 +107,9 @@ fn g2p_rules_parity_and_log() {
 }
 
 #[test]
+#[ignore]
 fn speaks_finite_audio() {
-    let Some(dir) = weights_dir() else { return };
+    let dir = weights_dir();
     let tmp = temp("synth");
     let rules = tmp.join("rules.tsv");
     std::fs::write(&rules, "read\tɹˈɛd\tprev=already\nbroken line\n").unwrap();
@@ -137,11 +136,11 @@ fn pool_survives_panics() {
     assert_eq!(hits.into_inner(), pool.n);
 }
 
-/// Hostile inputs: nothing may panic or hang, and output stays finite. Slow: cargo test --release -- --ignored
+/// Hostile inputs: nothing may panic or hang, and output stays finite.
 #[test]
 #[ignore]
 fn tts_gross() {
-    let Some(dir) = weights_dir() else { return };
+    let dir = weights_dir();
     let tts = load(&dir);
     let voice = Voice::builtin("af_heart").unwrap();
     assert!(Voice::from_bytes(&[0; 10]).is_err());
@@ -163,8 +162,9 @@ fn tts_gross() {
 }
 
 #[test]
+#[ignore]
 fn embedded_vocab_matches_model() {
-    let Some(dir) = weights_dir() else { return };
+    let dir = weights_dir();
     let tsv = std::fs::read_to_string(dir.join("kokoro/vocab.tsv")).unwrap();
     let mut model: Vec<char> =
         tsv.lines().filter_map(|l| char::from_u32(l.split_whitespace().next()?.parse().ok()?)).collect();

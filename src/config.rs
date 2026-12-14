@@ -1,5 +1,6 @@
 //! Optional config.toml: flat `key = "value"` and `key = true|false` lines, `#` comments. A missing file means
-//! defaults; a bad line warns and is ignored. Only the standard XDG_* variables are read from the environment.
+//! defaults; a bad line warns and is ignored. From the environment, only the XDG_* variables and SPEAKO_MODEL_DIR
+//! (which beats the file's weights_dir) are read.
 
 use crate::weights::Weights;
 use std::path::{Path, PathBuf};
@@ -53,13 +54,22 @@ impl Config {
         Config::load_from(&Config::path())
     }
 
+    /// `path` over the defaults, then SPEAKO_MODEL_DIR over weights_dir.
     pub fn load_from(path: &Path) -> Config {
-        let Ok(text) = std::fs::read_to_string(path) else { return Config::default() };
-        let (mut c, warnings) = Config::parse(&text);
-        for w in warnings {
-            eprintln!("speako: {}: {w}", path.display());
+        let mut c = match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let (mut c, warnings) = Config::parse(&text);
+                for w in warnings {
+                    eprintln!("speako: {}: {w}", path.display());
+                }
+                c.file = Some(path.to_path_buf());
+                c
+            }
+            Err(_) => Config::default(),
+        };
+        if let Some(d) = std::env::var_os(crate::weights::MODEL_DIR_VAR).filter(|d| !d.is_empty()) {
+            c.weights_dir = PathBuf::from(d);
         }
-        c.file = Some(path.to_path_buf());
         c
     }
 

@@ -173,10 +173,9 @@ pub fn parse_when(s: &str) -> Result<Vec<Cond>, String> {
             continue;
         }
         let phrases = items.iter().map(|i| i.split_whitespace().map(str::to_lowercase).collect()).collect();
-        let (dir, n) = key.split_at(key.len().min(4));
-        if dir != "prev" && dir != "next" {
+        let Some((dir, n)) = ["prev", "next"].into_iter().find_map(|d| key.strip_prefix(d).map(|n| (d, n))) else {
             return Err(format!("unknown condition {key:?}; use prev, prevN, next, nextN or tag"));
-        }
+        };
         let within = match n {
             "" => None,
             _ => match n.parse::<usize>() {
@@ -285,6 +284,7 @@ mod tests {
             "read\tɹˈɛd\tprev0=a",
             "read\tɹˈɛd\tprev99=a",
             "read\tɹˈɛd\tprevx=a",
+            "read\tɹˈɛd\tnexû=a",
             "read\tɹˈɛd\tnext=",
             "two words\tɹˈɛd",
             "'tis\tɹˈɛd",

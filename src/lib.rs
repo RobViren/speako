@@ -8,6 +8,8 @@ pub mod config;
 pub mod log;
 pub mod pool;
 pub mod rules;
+#[cfg(feature = "download")]
+mod sha256;
 #[allow(dead_code)]
 mod simd;
 #[cfg(target_arch = "x86_64")]

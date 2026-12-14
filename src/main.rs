@@ -11,8 +11,11 @@ speako rules check [FILE]        lint the rules file; exit 1 on problems
 speako rules add WORD IPA [WHEN] [NOTE]
                                  validate and append a rule
 speako paths                     config, weights, rules and log locations
+speako bench FILE                time each line of FILE (best of 3): first audio, total, real time factor;
+                                 then idle CPU of the loaded engine
 
-Common: -w DIR weights dir, -t N threads (0 = P-cores).";
+Common: -m DIR model folder (beats SPEAKO_MODEL_DIR, then the config's weights_dir, then
+~/.local/share/speako), -t N threads (0 = P-cores).";
 
 use speako::Config;
 use speako::rules::{self, Rules};
@@ -32,7 +35,7 @@ impl Args {
         let mut it = args.peekable();
         while let Some(x) = it.next() {
             match x.as_str() {
-                "-w" | "-t" | "-v" | "-s" | "-o" | "-p" => match it.next() {
+                "-m" | "-w" | "-t" | "-v" | "-s" | "-o" | "-p" => match it.next() {
                     Some(v) => a.opts.push((x, v)),
                     None => die(&format!("{x} needs a value")),
                 },
@@ -61,8 +64,8 @@ fn main() {
     let cmd = argv.next().unwrap_or_default();
     let args = Args::parse(argv);
     let mut config = Config::load();
-    if let Some(w) = args.opt("-w") {
-        config.weights_dir = PathBuf::from(w);
+    if let Some(m) = args.opt("-m").or(args.opt("-w")) {
+        config.weights_dir = PathBuf::from(m);
     }
     if args.flag("-h") || args.flag("--help") || matches!(cmd.as_str(), "-h" | "--help" | "help") {
         println!("{USAGE}");
@@ -73,6 +76,7 @@ fn main() {
         "g2p" => g2p(&config, &args),
         "rules" => rules_cmd(&config, &args),
         "paths" => paths(&config),
+        "bench" => bench(&config, &args),
         _ => {
             eprintln!("{USAGE}");
             exit(2)
@@ -142,6 +146,62 @@ fn g2p(config: &Config, args: &Args) {
     }
 }
 
+/// Best of 3 per line, after one untimed warm-up line. Idle CPU is this process's CPU time over 5 s of sleep with
+/// the engine loaded.
+#[cfg(target_arch = "x86_64")]
+fn bench(config: &Config, args: &Args) {
+    use speako::{SAMPLE_RATE, Voice};
+    use std::time::{Duration, Instant};
+    let file = args.rest.first().unwrap_or_else(|| die("usage: speako bench FILE"));
+    let text = std::fs::read_to_string(file).unwrap_or_else(|e| die(&format!("{file}: {e}")));
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    let t0 = Instant::now();
+    let tts = load(config, args).with_rules(None).with_log(None);
+    let voice =
+        Voice::builtin(args.opt("-v").unwrap_or("af_heart")).unwrap_or_else(|| die("-v takes a built-in voice"));
+    println!("load\t{:.2}s\tthreads {}", t0.elapsed().as_secs_f64(), args.opt("-t").unwrap_or("0 (P-cores)"));
+    tts.speak(lines.first().unwrap_or_else(|| die("no lines")), &voice, 1.0).for_each(drop);
+    println!("line\tchars\taudio_s\tfirst_s\ttotal_s\trtf");
+    let (mut audio_sum, mut total_sum, mut firsts) = (0.0, 0.0, Vec::new());
+    for (i, line) in lines.iter().enumerate() {
+        let (mut first, mut total, mut secs) = (f64::MAX, f64::MAX, 0.0);
+        for _ in 0..3 {
+            let t = Instant::now();
+            let mut chunks = tts.speak(line, &voice, 1.0);
+            let mut n = chunks.next().map_or(0, |c| c.len());
+            first = first.min(t.elapsed().as_secs_f64());
+            n += chunks.map(|c| c.len()).sum::<usize>();
+            total = total.min(t.elapsed().as_secs_f64());
+            secs = n as f64 / SAMPLE_RATE as f64;
+        }
+        println!("{}\t{}\t{secs:.2}\t{first:.3}\t{total:.3}\t{:.4}", i + 1, line.chars().count(), total / secs);
+        audio_sum += secs;
+        total_sum += total;
+        firsts.push(first);
+    }
+    firsts.sort_by(f64::total_cmp);
+    println!(
+        "total\taudio {audio_sum:.1}s\tcompute {total_sum:.2}s\trtf {:.4}\tfirst audio median {:.3}s max {:.3}s",
+        total_sum / audio_sum,
+        firsts[firsts.len() / 2],
+        firsts[firsts.len() - 1]
+    );
+    let cpu = || {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+        let f: Vec<f64> =
+            stat.rsplit(')').next().unwrap_or("").split_whitespace().map(|x| x.parse().unwrap_or(0.0)).collect();
+        (f.get(11).unwrap_or(&0.0) + f.get(12).unwrap_or(&0.0)) / 100.0
+    };
+    let c0 = cpu();
+    std::thread::sleep(Duration::from_secs(5));
+    println!("idle\t{:.2}% of one core over 5 s, engine loaded", (cpu() - c0) / 5.0 * 100.0);
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn bench(_: &Config, _: &Args) {
+    die("text to speech needs x86-64")
+}
+
 #[cfg(not(target_arch = "x86_64"))]
 fn say(_: &Config, _: &Args) {
     die("text to speech needs x86-64")
@@ -195,9 +255,12 @@ fn paths(config: &Config) {
     }
     #[cfg(target_arch = "x86_64")]
     {
-        let missing: Vec<&str> =
-            speako::tts::FILES.into_iter().filter(|f| !config.weights_dir.join(f).exists()).collect();
-        let state = if missing.is_empty() { "complete".into() } else { format!("missing {}", missing.join(" ")) };
+        let missing = config.weights().missing();
+        let state = if missing.is_empty() {
+            "complete".into()
+        } else {
+            format!("missing or wrong size: {}", missing.join(" "))
+        };
         println!("weights\t{}\t{state}", config.weights_dir.display());
     }
     let rules = match std::fs::read(&config.rules) {

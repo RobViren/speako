@@ -21,15 +21,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-/// Files a `Weights` directory must hold for TTS, laid out as in the HF repo.
-pub const FILES: [&str; 6] = [
-    "kokoro/kokoro.bin",
-    "kokoro/kokoro.tsv",
-    "kokoro/vocab.tsv",
-    "hearandspeak/g2p/lexicon.bin",
-    "kokoro/g2p/tagger.bin",
-    "kokoro/g2p/guesser.bin",
-];
+/// Files a `Weights` directory must hold for TTS, laid out as in the HF repo: the names of `weights::FILES`.
+pub const FILES: [&str; 6] = {
+    let mut names = [""; 6];
+    let mut i = 0;
+    while i < 6 {
+        names[i] = crate::weights::FILES[i].0;
+        i += 1;
+    }
+    names
+};
 
 const BUILTIN: [(&str, &[u8]); 3] = [
     ("af_heart", include_bytes!("../../voices/af_heart.bin")),

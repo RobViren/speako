@@ -3,8 +3,13 @@ name = "speako"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
+repository = "https://github.com/RobViren/speako"
+readme = "README.md"
+documentation = "https://docs.rs/speako"
+keywords = ["tts", "speech", "kokoro", "text-to-speech", "avx2"]
+categories = ["multimedia::audio", "accessibility"]
 description = "Kokoro-82M text to speech on the CPU, pure Rust, AVX2, with user pronunciation rules"
-exclude = ["fuzz/"]
+include = ["/src", "/tests", "/voices", "/README.md", "/LICENSE"]
 
 [features]
 default = ["download"]
