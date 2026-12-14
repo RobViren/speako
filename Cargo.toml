@@ -1,0 +1,22 @@
+[package]
+name = "speako"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Kokoro-82M text to speech on the CPU, pure Rust, AVX2, with user pronunciation rules"
+exclude = ["fuzz/"]
+
+[features]
+default = ["download"]
+download = ["dep:ureq"]
+
+[dependencies]
+ureq = { version = "3", optional = true, default-features = false, features = ["rustls"] }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+fancy-regex = "0.14"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "unwind"

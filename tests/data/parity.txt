@@ -1,0 +1,24 @@
+Hello there. This is a test.
+I read it last week, and I already read that file.
+I will read the book tomorrow; she reads every night.
+The live wire was live on stage, and we live here.
+Please record the record before the minute hand moves a minute.
+Open src/main.rs and run cargo build --release in ~/projects/Speako.
+The API returned 404 at 3:45 PM on March 3rd, 2024, costing $12.50.
+We shipped v2.3.1 with 15% fewer bugs and 1,000,000 users.
+Kubectl, nginx, and PostgreSQL run on the k8s cluster.
+camelCaseVariable and snake_case_name are both fine.
+Um, so, uh, I was like, you know, thinking about it.
+Dr. Smith lives on St. James St. near the U.S. border.
+"Quoted text" (with parentheses) -- and dashes... ellipses!
+The quick brown fox jumps over the lazy dog?
+Zxqvbn florbination is a made-up word, right?
+It's the dog's bone; they're theirs, not ours.
+I'd've thought you'd know that by the 1990s.
+Résumé, naïve café, and façade use accents.
+The wind was too strong to wind the clock.
+He wound the bandage around the wound.
+They refuse to dispose of the refuse.
+A 10-year-old ran the 5K in 25:30.
+ASR and TTS models from NVIDIA and OpenAI.
+Read the README.md and the CHANGELOG before you commit.
