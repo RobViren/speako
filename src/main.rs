@@ -66,6 +66,7 @@ fn main() {
     let mut config = Config::load();
     if let Some(m) = args.opt("-m").or(args.opt("-w")) {
         config.weights_dir = PathBuf::from(m);
+        config.weights_from = "-m";
     }
     if args.flag("-h") || args.flag("--help") || matches!(cmd.as_str(), "-h" | "--help" | "help") {
         println!("{USAGE}");
@@ -261,7 +262,7 @@ fn paths(config: &Config) {
         } else {
             format!("missing or wrong size: {}", missing.join(" "))
         };
-        println!("weights\t{}\t{state}", config.weights_dir.display());
+        println!("weights\t{}\t{state}\tfrom {}", config.weights_dir.display(), config.weights_from);
     }
     let rules = match std::fs::read(&config.rules) {
         Ok(b) => {

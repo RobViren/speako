@@ -1,0 +1,7 @@
+speako perf log. Newest last. bench/run.sh: quiet.sh (CPU under 10% over 10 s), then `speako bench bench/sentences.txt`
+(10 lines, 75.0 s of audio, af_heart, best of 3 per line). rtf = compute s / audio s. first = until speak() yields chunk 1.
+
+2026-12-14 dbadb87 i7-14700F, weights from ~/.local/share/hearandspeak
+  8 threads (P-cores)  load 0.48s  compute 4.96s  rtf 0.0662  first audio median 0.320s max 0.559s  idle 0.00% of a core
+  8 threads (P-cores)  load 0.48s  compute 4.83s  rtf 0.0644  first audio median 0.300s max 0.515s  idle 0.00%
+  4 threads            load 0.43s  compute 7.49s  rtf 0.0999  first audio median 0.483s max 0.772s  idle 0.00%

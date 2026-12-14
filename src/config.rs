@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub weights_dir: PathBuf,
+    /// Which rule chose weights_dir: "default", "config", "SPEAKO_MODEL_DIR" or whatever the caller sets.
+    pub weights_from: &'static str,
     pub rules: PathBuf,
     pub log: PathBuf,
     pub log_enabled: bool,
@@ -35,6 +37,7 @@ impl Default for Config {
     fn default() -> Config {
         Config {
             weights_dir: crate::weights::data_dir(),
+            weights_from: "default",
             rules: config_dir().join("rules.tsv"),
             log: xdg("XDG_STATE_HOME", ".local/state").join("speako/decisions.tsv"),
             log_enabled: true,
@@ -69,6 +72,7 @@ impl Config {
         };
         if let Some(d) = std::env::var_os(crate::weights::MODEL_DIR_VAR).filter(|d| !d.is_empty()) {
             c.weights_dir = PathBuf::from(d);
+            c.weights_from = crate::weights::MODEL_DIR_VAR;
         }
         c
     }
@@ -112,7 +116,7 @@ impl Config {
             Value::Bool(_) => Err("expected a quoted path".into()),
         };
         match key.trim() {
-            "weights_dir" => self.weights_dir = path(parsed)?,
+            "weights_dir" => (self.weights_dir, self.weights_from) = (path(parsed)?, "config"),
             "rules" => self.rules = path(parsed)?,
             "log" => self.log = path(parsed)?,
             "log_enabled" => match parsed {
