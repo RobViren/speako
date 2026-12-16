@@ -1,7 +1,9 @@
 //! rules.tsv: user pronunciations consulted before the lexicon. Columns `word ipa when note`, tab separated, `#`
 //! comments, blank lines ignored, first matching rule for a word wins. A bad line is skipped with a reason, never
 //! fatal. `when` is `;`-separated clauses that must all hold: prev=, prevN=, next=, nextN= (comma-separated words
-//! or phrases) and tag= (comma-separated tagger tags). Matching is case-insensitive.
+//! or phrases), tag= (comma-separated tagger tags) and context=symbolic. Matching is case-insensitive.
+//! ipa `keep` accepts the pipeline's own reading and marks the word handled, so it is not logged. A word starting
+//! `re:` is a pattern on the lowercased word, allowed only with `keep`.
 
 use std::fmt;
 use std::io::Write;
@@ -12,7 +14,13 @@ pub const HEADER: &str = "word\tipa\twhen\tnote";
 /// Every symbol Kokoro's vocab.tsv knows; a rule's ipa may use only these.
 pub const KOKORO_VOCAB: &str = ";:,.!?\u{2014}…\"()“” \u{303}ʣʥʦʨᵝꭧAIOQSTWYᵊabcdefhijklmnopqrstuvwxyzɑɐɒæβɔɕçɖðʤəɚɛɜɟɡɥɨɪʝɯɰŋɳɲɴøɸθœɹɾɻʁɽʂʃʈʧʊʋʌɣɤχʎʒʔˈˌːʰʲ↓→↗↘ᵻ";
 
+/// The ipa value that keeps the pipeline's reading and marks the word handled.
+pub const KEEP: &str = "keep";
+
 const MAX_WINDOW: usize = 50;
+
+/// Punctuation that may wrap a word without making it symbolic.
+const EDGE: &str = ".,;:!?'\"()[]*_“”‘’";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cond {
@@ -27,14 +35,55 @@ pub enum Cond {
         phrases: Vec<Vec<String>>,
     },
     Tag(Vec<String>),
+    /// The line is mostly non-letters, or every whitespace-separated chunk holding the word has a digit or symbol
+    /// inside it once wrapping punctuation is trimmed (`&un`, `7ve`, `af_heart`).
+    Symbolic,
+}
+
+#[derive(Clone, Debug)]
+pub struct Pattern(fancy_regex::Regex);
+
+impl PartialEq for Pattern {
+    fn eq(&self, o: &Pattern) -> bool {
+        self.0.as_str() == o.0.as_str()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rule {
     pub line: usize,
+    /// Lowercased word, or `re:PATTERN` as written.
     pub word: String,
     pub ipa: String,
     pub when: Vec<Cond>,
+    pub pattern: Option<Pattern>,
+}
+
+impl Rule {
+    pub fn keep(&self) -> bool {
+        self.ipa == KEEP
+    }
+
+    /// `w` is lowercased.
+    pub fn matches(&self, w: &str) -> bool {
+        match &self.pattern {
+            Some(p) => p.0.is_match(w).unwrap_or(false),
+            None => self.word == w,
+        }
+    }
+
+    /// An earlier unconditional rule that leaves `later` no chance to fire.
+    fn hides(&self, later: &Rule) -> bool {
+        self.when.is_empty() && (self.word == later.word || later.pattern.is_none() && self.matches(&later.word))
+    }
+}
+
+/// Where a word sits: the lowercased words of its sentence, its index, its tag and the raw input line.
+pub struct At<'a> {
+    pub words: &'a [String],
+    pub i: usize,
+    pub tag: &'a str,
+    pub line: &'a str,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,10 +112,13 @@ impl Rules {
             let line = i + 1;
             match parse_line(line, raw) {
                 Ok(None) => {}
-                Ok(Some(r)) => match list.iter().find(|o| o.word == r.word && o.when.is_empty()) {
+                Ok(Some(r)) => match list.iter().find(|o| o.hides(&r)) {
                     Some(o) => problems.push(Problem {
                         line,
-                        reason: format!("never used: line {} already matches {:?} with no conditions", o.line, r.word),
+                        reason: format!(
+                            "never used: line {} ({}) already matches {:?} with no conditions",
+                            o.line, o.word, r.word
+                        ),
                     }),
                     None => list.push(r),
                 },
@@ -97,18 +149,81 @@ impl Rules {
         self.list.is_empty()
     }
 
-    /// First rule for `words[i]` whose conditions hold. `words` are the lowercased words of the sentence.
-    pub fn find(&self, words: &[String], i: usize, tag: &str) -> Option<&Rule> {
-        let w = words.get(i)?;
-        self.list.iter().find(|r| r.word == *w && r.when.iter().all(|c| c.holds(words, i, tag)))
+    /// First rule for the lowercased word `w` at `at` whose conditions hold.
+    pub fn find(&self, w: &str, at: &At) -> Option<&Rule> {
+        self.list.iter().find(|r| r.matches(w) && r.when.iter().all(|c| c.holds(w, at)))
+    }
+
+    /// First `keep` rule for `w` at `at`. Used for the parts the G2P splits a token into.
+    pub fn keeps(&self, w: &str, at: &At) -> Option<&Rule> {
+        self.list.iter().find(|r| r.keep() && r.matches(w) && r.when.iter().all(|c| c.holds(w, at)))
+    }
+
+    /// The rule that handles a logged word now, rerun on its logged sentence without the G2P: the sentence is split
+    /// at `. ! ?` into words of letters, digits, ' and -. Any rule on a token equal to the word counts, and so does
+    /// a keep rule for the word inside a token that contains it. A word not found in the sentence (normalization
+    /// made it) is tried with no context.
+    pub fn handles(&self, word: &str, tag: &str, sentence: &str) -> Option<&Rule> {
+        let w = word.to_lowercase();
+        let mut sentences: Vec<Vec<String>> = vec![Vec::new()];
+        for piece in sentence.split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '-' || ".!?".contains(c))) {
+            for (k, tok) in piece.split(['.', '!', '?']).enumerate() {
+                if k > 0 && !sentences.last().unwrap().is_empty() {
+                    sentences.push(Vec::new());
+                }
+                let tok = tok.trim_matches(['\'', '-']);
+                if !tok.is_empty() {
+                    sentences.last_mut().unwrap().push(tok.to_lowercase());
+                }
+            }
+        }
+        let mut found = false;
+        for words in &sentences {
+            for (i, t) in words.iter().enumerate() {
+                let at = At { words, i, tag, line: sentence };
+                if *t == w {
+                    found = true;
+                    if let Some(r) = self.find(&w, &at) {
+                        return Some(r);
+                    }
+                } else if t.contains(&w) {
+                    found = true;
+                    if let Some(r) = self.find(t, &at).or_else(|| self.keeps(&w, &at)) {
+                        return Some(r);
+                    }
+                }
+            }
+        }
+        if found {
+            return None;
+        }
+        let words = [w.clone()];
+        self.find(&w, &At { words: &words, i: 0, tag, line: sentence })
     }
 }
 
+fn symbolic(w: &str, line: &str) -> bool {
+    let (mut letters, mut other) = (0, 0);
+    for c in line.chars().filter(|c| !c.is_whitespace()) {
+        if c.is_alphabetic() { letters += 1 } else { other += 1 }
+    }
+    if other > letters {
+        return true;
+    }
+    let mut chunks = line.split_whitespace().filter(|c| c.to_lowercase().contains(w)).peekable();
+    chunks.peek().is_some()
+        && chunks.all(|c| {
+            c.trim_matches(|ch| EDGE.contains(ch)).chars().any(|ch| !(ch.is_alphabetic() || "'-’".contains(ch)))
+        })
+}
+
 impl Cond {
-    fn holds(&self, words: &[String], i: usize, tag: &str) -> bool {
+    fn holds(&self, w: &str, place: &At) -> bool {
+        let (words, i) = (place.words, place.i);
         let at = |s: usize, p: &[String]| words.get(s..s + p.len()).is_some_and(|w| w == p);
         match self {
-            Cond::Tag(tags) => tags.iter().any(|t| t.eq_ignore_ascii_case(tag)),
+            Cond::Symbolic => symbolic(w, place.line),
+            Cond::Tag(tags) => tags.iter().any(|t| t.eq_ignore_ascii_case(place.tag)),
             Cond::Prev { within: None, phrases } => phrases.iter().any(|p| i >= p.len() && at(i - p.len(), p)),
             Cond::Prev { within: Some(n), phrases } => phrases
                 .iter()
@@ -134,16 +249,25 @@ pub fn parse_line(line: usize, raw: &str) -> Result<Option<Rule>, String> {
     if cols.len() > 4 {
         return Err(format!("{} columns, at most 4 (word, ipa, when, note)", cols.len()));
     }
-    let word = check_word(cols[0])?;
     let ipa = cols[1];
     if ipa.is_empty() {
         return Err("empty ipa".into());
     }
-    if let Some(c) = ipa.chars().find(|&c| !KOKORO_VOCAB.contains(c)) {
+    let (word, pattern) = match cols[0].strip_prefix("re:") {
+        Some(p) if ipa != KEEP => return Err(format!("pattern re:{p} needs ipa {KEEP}")),
+        Some(p) => match fancy_regex::Regex::new(p) {
+            Ok(re) => (cols[0].to_string(), Some(Pattern(re))),
+            Err(e) => return Err(format!("pattern re:{p}: {e}")),
+        },
+        None => (check_word(cols[0])?, None),
+    };
+    if ipa != KEEP
+        && let Some(c) = ipa.chars().find(|&c| !KOKORO_VOCAB.contains(c))
+    {
         return Err(format!("ipa {ipa:?} has {c:?} (U+{:04X}), which is not in the Kokoro vocab", c as u32));
     }
     let when = parse_when(cols.get(2).copied().unwrap_or(""))?;
-    Ok(Some(Rule { line, word, ipa: ipa.into(), when }))
+    Ok(Some(Rule { line, word, ipa: ipa.into(), when, pattern }))
 }
 
 fn check_word(w: &str) -> Result<String, String> {
@@ -172,9 +296,16 @@ pub fn parse_when(s: &str) -> Result<Vec<Cond>, String> {
             out.push(Cond::Tag(items.iter().map(|t| t.to_uppercase()).collect()));
             continue;
         }
+        if key == "context" {
+            if items != ["symbolic"] {
+                return Err(format!("clause {clause:?}: context takes only symbolic"));
+            }
+            out.push(Cond::Symbolic);
+            continue;
+        }
         let phrases = items.iter().map(|i| i.split_whitespace().map(str::to_lowercase).collect()).collect();
         let Some((dir, n)) = ["prev", "next"].into_iter().find_map(|d| key.strip_prefix(d).map(|n| (d, n))) else {
-            return Err(format!("unknown condition {key:?}; use prev, prevN, next, nextN or tag"));
+            return Err(format!("unknown condition {key:?}; use prev, prevN, next, nextN, tag or context"));
         };
         let within = match n {
             "" => None,
@@ -210,10 +341,10 @@ pub fn add(path: &Path, word: &str, ipa: &str, when: &str, note: &str) -> Result
     let text = fields.iter().map(|f| f.trim()).collect::<Vec<_>>().join("\t");
     let rule = parse_line(line_no, &text)?.ok_or("that line would be a comment or blank")?;
     let (rules, _) = Rules::parse(&existing);
-    if let Some(o) = rules.list.iter().find(|o| o.word == rule.word && o.when.is_empty()) {
+    if let Some(o) = rules.list.iter().find(|o| o.hides(&rule)) {
         return Err(format!(
-            "line {} already matches {:?} with no conditions, so this rule would never be used; edit or delete that line",
-            o.line, rule.word
+            "line {} ({}) already matches {:?} with no conditions, so this rule would never be used; edit or delete that line",
+            o.line, o.word, rule.word
         ));
     }
     if let Some(d) = path.parent() {
@@ -245,7 +376,11 @@ mod tests {
     fn hits(r: &Rules, sentence: &str, tag: &str) -> bool {
         let w = words(sentence);
         let i = w.iter().position(|x| x == "read").unwrap();
-        r.find(&w, i, tag).is_some()
+        find(r, &w, i, tag).is_some()
+    }
+
+    fn find<'a>(r: &'a Rules, words: &[String], i: usize, tag: &str) -> Option<&'a Rule> {
+        r.find(&words[i], &At { words, i, tag, line: "" })
     }
 
     #[test]
@@ -356,12 +491,12 @@ mod tests {
         let (r, p) = Rules::parse("read\tɹˈɛd\tprev=already\nread\tɹˈid\tprev=i\nread\tɹˈɛd\n");
         assert!(p.is_empty());
         let w = words("i already read");
-        assert_eq!(r.find(&w, 2, "").unwrap().line, 1);
+        assert_eq!(find(&r, &w, 2, "").unwrap().line, 1);
         let w = words("i read");
-        assert_eq!(r.find(&w, 1, "").unwrap().line, 2);
+        assert_eq!(find(&r, &w, 1, "").unwrap().line, 2);
         let w = words("you read");
-        assert_eq!(r.find(&w, 1, "").unwrap().line, 3);
-        assert!(r.find(&w, 0, "").is_none());
+        assert_eq!(find(&r, &w, 1, "").unwrap().line, 3);
+        assert!(find(&r, &w, 0, "").is_none());
     }
 
     #[test]
@@ -388,5 +523,66 @@ mod tests {
     #[test]
     fn missing_file_is_no_rules() {
         assert!(Rules::load(Path::new("/nonexistent/speako/rules.tsv")).is_empty());
+    }
+
+    #[test]
+    fn keep_and_patterns() {
+        let (r, p) = Rules::parse(
+            "content\tkeep\ttag=NN\nre:^[a-z]{1,2}$\tkeep\ncopysynth\tkeep\t\tfine\n\
+             re:^x\tkˈɛks\nre:(\tkeep\nab\tˈAbˈi\nre:^[a-z]{1,2}$\tkeep\tprev=a\n",
+        );
+        assert_eq!(p.iter().map(|p| p.line).collect::<Vec<_>>(), [4, 5, 6, 7], "{p:?}");
+        assert!(p[0].reason.contains("needs ipa keep") && p[2].reason.contains("line 2"));
+        assert_eq!(r.list.len(), 3);
+        assert!(r.list.iter().all(Rule::keep));
+        let w = words("the content is fine");
+        assert_eq!(find(&r, &w, 1, "NN").unwrap().line, 1);
+        assert!(find(&r, &w, 1, "JJ").is_none());
+        assert_eq!(find(&r, &w, 2, "").unwrap().line, 2);
+        assert!(find(&r, &w, 3, "").is_none());
+        assert_eq!(r.keeps("nq", &At { words: &w, i: 0, tag: "", line: "" }).unwrap().line, 2);
+        assert!(Rules::parse("re:[A-Z]\tkeep\n").0.find("x", &At { words: &[], i: 0, tag: "", line: "" }).is_none());
+    }
+
+    #[test]
+    fn symbolic_context() {
+        let (r, p) = Rules::parse("re:^[a-z]{1,3}$\tkeep\tcontext=symbolic\n");
+        assert!(p.is_empty(), "{p:?}");
+        let sym = |w: &str, line: &str| r.find(w, &At { words: &[], i: 0, tag: "", line }).is_some();
+        assert!(sym("un", "Tom &un said"));
+        assert!(sym("ve", "it was 7ve..."));
+        assert!(sym("af", "Load the af_heart voice."));
+        assert!(sym("nq", "#: %^ nq"), "mostly non-letters");
+        assert!(!sym("un", "\"un\" is a word, and so is un."));
+        assert!(!sym("cat", "The (cat) sat."));
+        assert!(!sym("cat", "The cat sat, cat&dog."), "every chunk with the word must be symbolic");
+        assert!(!sym("two", "I have 2 cats and a dog."), "a word normalization made is not symbolic");
+        assert!(Rules::parse("x\tkeep\tcontext=odd\n").1[0].reason.contains("symbolic"));
+    }
+
+    #[test]
+    fn handles_rechecks_logged_rows() {
+        let (r, _) = Rules::parse("read\tɹˈɛd\tprev=i\ncontent\tkeep\ttag=NN\nre:^[a-z]{1,2}$\tkeep\n");
+        assert_eq!(r.handles("read", "VBD", "So I read it. Then we read on.").unwrap().line, 1);
+        assert!(r.handles("read", "VBD", "We read it. I slept.").is_none(), "context stops at the full stop");
+        assert_eq!(r.handles("Content", "NN", "The Content is fine.").unwrap().line, 2);
+        assert!(r.handles("content", "JJ", "I am content.").is_none());
+        assert_eq!(r.handles("Nq", "NN", "NNq").unwrap().line, 3, "a keep rule on a part of a token");
+        assert!(r.handles("copysynth", "NN", "the copysynth").is_none());
+        assert_eq!(r.handles("ab", "NN", "nothing here").unwrap().line, 3, "a word the sentence lacks");
+    }
+
+    #[test]
+    fn accept_appends_keep_rules() {
+        let dir = std::env::temp_dir().join(format!("speako-accept-{}", std::process::id()));
+        let path = dir.join("rules.tsv");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(add(&path, "re:^[a-z]{1,2}$", KEEP, "context=symbolic", "fragments"), Ok(2));
+        assert_eq!(add(&path, "copysynth", KEEP, "", ""), Ok(3));
+        assert!(add(&path, "re:^x", "kˈɛks", "", "").is_err());
+        assert!(add(&path, "re:^[a-z]{1,2}$", KEEP, "", "").is_ok());
+        assert!(add(&path, "ok", "ˌOkˈA", "", "").unwrap_err().contains("line 4"), "hidden by the pattern");
+        assert!(add(&path, "okay", "ˌOkˈA", "", "").is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

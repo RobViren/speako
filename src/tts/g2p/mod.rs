@@ -6,7 +6,7 @@ mod guesser;
 mod tagger;
 
 use crate::log::Decision;
-use crate::rules::Rules;
+use crate::rules::{At, Rules};
 use fancy_regex::{Captures, Regex};
 use guesser::Guesser;
 use std::collections::{HashMap, HashSet};
@@ -1518,7 +1518,9 @@ impl G2p {
             }
             let (tag, margin) = if j < tagged.len() && tagged[j].0 < en { (tagged[j].2, tagged[j].3) } else { ("", 0) };
             let (si, wi) = place[k];
-            if let Some(r) = rules.find(&sentences[si], wi, tag) {
+            let at = At { words: &sentences[si], i: wi, tag, line };
+            let hit = rules.find(&sentences[si][wi], &at);
+            if let Some(r) = hit.filter(|r| !r.keep()) {
                 out.push(Word {
                     text: w2.into(),
                     tag: tag.into(),
@@ -1526,9 +1528,11 @@ impl G2p {
                     source: format!("rule:{}", r.line),
                     alternatives: Vec::new(),
                     margin,
+                    keep: None,
                 });
                 continue;
             }
+            let keep = hit.map(|r| r.line);
             let parts = match self.resolve(w2, tag) {
                 Ok(p) => p,
                 Err(_) => {
@@ -1553,7 +1557,19 @@ impl G2p {
                 if alternatives.len() < 2 {
                     alternatives.clear();
                 }
-                out.push(Word { text: p.text, tag: tag.into(), phonemes: ps, source: p.src, alternatives, margin });
+                let keep = keep.or_else(|| {
+                    let pl = p.text.to_lowercase();
+                    (pl != sentences[si][wi]).then(|| rules.keeps(&pl, &at).map(|r| r.line)).flatten()
+                });
+                out.push(Word {
+                    text: p.text,
+                    tag: tag.into(),
+                    phonemes: ps,
+                    source: p.src,
+                    alternatives,
+                    margin,
+                    keep,
+                });
             }
         }
         Ok(out)
@@ -1594,7 +1610,7 @@ impl G2p {
     pub fn phonemize(&self, text: &str, rules: &Rules, decisions: &mut Vec<Decision>) -> Vec<String> {
         let mut out = Vec::new();
         for (line, ps, words) in self.lines(text, rules) {
-            for w in words {
+            for w in words.into_iter().filter(|w| w.keep.is_none()) {
                 let source = match w.kind() {
                     "guesser" => "guesser",
                     "tagger" => "tagger",
@@ -1639,6 +1655,8 @@ pub struct Word {
     pub alternatives: Vec<String>,
     /// Tagger margin for this word: best minus second best score.
     pub margin: i32,
+    /// Line of the user `keep` rule that accepted this reading; such words are not logged.
+    pub keep: Option<usize>,
 }
 
 impl Word {
@@ -1650,6 +1668,7 @@ impl Word {
             source: "punct".into(),
             alternatives: Vec::new(),
             margin: 0,
+            keep: None,
         }
     }
 

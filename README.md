@@ -55,27 +55,32 @@ read	ɹˈɛd	next3=last week, yesterday, ago	past tense before a time phrase
 read	ɹˈɛd	prev=already, just, have, had, never	past participle
 read	ɹˈɛd	tag=VBD,VBN
 kubectl	kjˈub kəntɹˌOl		name override
+copysynth	keep		reading is fine, stop logging it
+content	keep	tag=NN	noun reading is fine
+re:^[a-z]{1,3}$	keep	context=symbolic	fragments of symbol-heavy text
 ```
 
-- `word`: one token as the tokenizer sees it, case-insensitive (letters, digits, `'` and `-`). Matching happens after normalization, so numbers are already words; `speako say --g2p` shows the tokens.
-- `ipa`: Kokoro phonemes, the alphabet the lexicon emits (`ˈ` primary stress before the vowel, `A I O W Y` for the diphthongs eɪ aɪ oʊ aʊ ɔɪ, `ɹ`, `ʤ`, `ʧ`). Every symbol must be in Kokoro's vocab. Spaces are allowed.
+- `word`: one token as the tokenizer sees it, case-insensitive (letters, digits, `'` and `-`). Matching happens after normalization, so numbers are already words; `speako say --g2p` shows the tokens. A word starting `re:` is a regular expression (fancy-regex syntax) matched against the lowercased token; it is allowed only with ipa `keep`.
+- `ipa`: Kokoro phonemes, the alphabet the lexicon emits (`ˈ` primary stress before the vowel, `A I O W Y` for the diphthongs eɪ aɪ oʊ aʊ ɔɪ, `ɹ`, `ʤ`, `ʧ`). Every symbol must be in Kokoro's vocab. Spaces are allowed. The value `keep` accepts the pipeline's own reading: the phonemes do not change, but the word counts as handled and is not logged.
 - `when`: optional. Clauses separated by `;`, all must hold. Items within a clause are separated by `,` and may be phrases.
   - `prev=a,b` one of these ends right before the word; `prevN=...` one lies wholly within the N words before.
   - `next=a,b` one starts right after the word; `nextN=...` one lies wholly within the N words after.
   - `tag=VBD,VBN` the tagger's tag for the word (spaCy tags: VB VBD VBG VBN VBP VBZ NN NNS NNP JJ RB ...).
+  - `context=symbolic` the input line is mostly non-letters, or every whitespace-separated chunk holding the word has a digit or symbol inside it once wrapping punctuation (`. , ; : ! ? ' " ( ) [ ] * _` and curly quotes) is trimmed: `&un`, `7ve`, `af_heart`.
   - Context is the words of the same sentence; punctuation is skipped and `. ! ?` end the sentence.
 - `note`: free text, ignored.
 
-Rules are read top to bottom and the first matching rule for a word wins; a word with no matching rule goes through the lexicon, tagger and guesser unchanged. A bad line (wrong column count, empty word, a symbol outside the vocab, an unparseable `when`, or a rule hidden by an earlier unconditional one for the same word) is skipped with one stderr warning naming the line; the voice never fails because of a rule. The file is read when the `Tts` is built and again whenever its mtime changes; `Tts::reload_rules` forces it.
+Rules are read top to bottom and the first matching rule for a word wins; a word with no matching rule goes through the lexicon, tagger and guesser unchanged. When the G2P splits a token into parts (`NNq` into `N` and `Nq`), a keep rule also matches each part, with the token's context. A bad line (wrong column count, empty word, a symbol outside the vocab, an unparseable `when` or pattern, a pattern without `keep`, or a rule hidden by an earlier unconditional one for the same word or by an earlier unconditional pattern that matches it) is skipped with one stderr warning naming the line; the voice never fails because of a rule. Put patterns at the end of the file so they hide no word rule. The file is read when the `Tts` is built and again whenever its mtime changes; `Tts::reload_rules` forces it.
 
 ```sh
 speako rules add read ɹˈɛd "prev=already" "past participle"   # validates, appends, creates the file with header
+speako rules accept copysynth "" "fine as guessed"            # appends a keep rule
 speako rules check                                            # lints; exit 1 and one line per problem
 ```
 
 ## Decision log
 
-When enabled, every judgment call the G2P makes is appended to `decisions.tsv`: a word whose lexicon entry has several readings (the tagger's tag picked one) and a word the guesser made up. Lexicon hits with one reading and user rule hits are not logged. Columns:
+When enabled, every judgment call the G2P makes is appended to `decisions.tsv`: a word whose lexicon entry has several readings (the tagger's tag picked one) and a word the guesser made up. Lexicon hits with one reading, user rule hits and words a keep rule accepts are not logged, and a given source, lowercased word and reading is written once per file (the file's own rows seed that set, so it holds across restarts; rotation and `log clear` reset it). Columns:
 
 ```
 time	source	word	tag	ipa	alternatives	margin	sentence
@@ -85,6 +90,13 @@ time	source	word	tag	ipa	alternatives	margin	sentence
 
 `margin` is the tagger's best minus second best perceptron score for that word; small means the tag was a near thing. Tabs and newlines in the sentence become spaces and it is cut at 300 characters. Over 2 MB the file rotates to `decisions.tsv.1`. A failed write warns once and is otherwise silent.
 
+```sh
+speako log summary    # one row per source and word: n source word tag ipa alternatives margin sentence
+speako log clear      # delete the log and its .1 after an audit
+```
+
+`summary` reads `decisions.tsv.1` and `decisions.tsv`, groups rows by source and lowercased word (distinct tags and readings `|`-joined, smallest margin, first sentence cut at 120 characters), most frequent first, and leaves out rows the current rules handle. It reruns each row's word and sentence against the rules only, not the G2P: the sentence is split at `. ! ?` into words of letters, digits, `'` and `-`, so a context rule that depends on normalization (numbers spelled out) can be judged differently from the voice. The last line counts words left, rows, rows handled and lines that were not rows.
+
 ## Command line
 
 ```sh
@@ -92,11 +104,11 @@ speako say "Text to say" -o out.wav          # stdin when no text; -v voice, -s 
 speako say -p "hˈɛlO wˈɜɹld" -o out.wav      # Kokoro phonemes directly
 speako say --g2p "I read it last week."      # per word: word, tag, source, detail, phonemes, alternatives; then chunks
 speako g2p < lines.txt                       # phoneme chunks per input line, tab separated
-speako rules check | speako rules add ... | speako paths
+speako rules check | rules add ... | rules accept ... | log summary | log clear | paths
 speako bench bench/sentences.txt             # first audio and real time factor per line, then idle CPU
 ```
 
-`--g2p` sources: `lexicon`, `tagger` (the entry has several readings, listed in the last column), `guesser`, `rule` (detail `rule:LINE`). It does not write the log.
+`--g2p` sources: `lexicon`, `tagger` (the entry has several readings, listed in the last column), `guesser`, `rule` (detail `rule:LINE`). A word a keep rule accepts shows `keep:LINE` after its detail. It does not write the log.
 
 ## Library, and the mapping from hearandspeak
 
@@ -118,11 +130,11 @@ for chunk in tts.speak("Hello there. This is a test.", &voice, 1.0) {
 | `Tts::new(&weights, pool)` | same; also reads the config for rules and log |
 | `Tts::from_files(...)` | same arguments; no rules or log until `.with_rules(Some(path))` / `.with_log(Some(path))` |
 | `speak`, `synthesize`, `phonemize`, `normalize` | same signatures; `phonemize` applies rules and logs |
-| | `Tts::from_config(&Config, pool)`, `Tts::words(text)`, `Tts::reload_rules()`, `Tts::rules()` |
+| | `Tts::from_config(&Config, pool)`, `Tts::words(text)` (each `Word` carries `keep`), `Tts::reload_rules()`, `Tts::rules()` |
 
 ## Tests
 
-`cargo test --release` runs the parsing, matching and pool tests, which need no weights. `cargo test --release -- --ignored` runs the tests that need a complete weights folder (`SPEAKO_MODEL_DIR` or the config's `weights_dir`, else `~/.local/share/hearandspeak`) and fails without one: G2P parity with HearAndSpeak on `tests/data/parity.txt`, the rules and log end to end, a synthesis smoke test and hostile input. `fuzz/` holds cargo-fuzz targets for the G2P, synthesis and the rules parser; the first two read the weights folder the same way.
+`cargo test --release` runs the parsing, matching and pool tests, which need no weights. `cargo test --release -- --ignored` runs the tests that need a complete weights folder (`SPEAKO_MODEL_DIR` or the config's `weights_dir`, else `~/.local/share/hearandspeak`) and fails without one: G2P parity with HearAndSpeak on `tests/data/parity.txt`, the rules and log end to end, a synthesis smoke test and hostile input. `fuzz/` holds cargo-fuzz targets for the G2P, synthesis and the rules parser; the first two read the weights folder the same way and never write the decision log.
 
 `bench/run.sh` waits for a quiet CPU (`bench/quiet.sh`), runs `speako bench` on the fixed set in `bench/sentences.txt` and appends the summary to `bench/perf.txt`.
 

@@ -95,11 +95,28 @@ fn g2p_rules_parity_and_log() {
     assert_eq!(guess[7], "Zxqvbn florbination was weird.");
     assert!(!rows.iter().any(|r| r[2] == "week" || r[2] == "I"), "plain lexicon hits are not logged");
 
-    std::fs::write(&rules, "read\tɹˈɛd\n").unwrap();
+    let before = std::fs::read_to_string(&log).unwrap();
+    tts.phonemize("I read it last week.\nZxqvbn florbination was weird.");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), before, "a logged word and reading is not logged again");
+
+    std::fs::write(&rules, "live\tlˈɪv\n").unwrap();
     tts.reload_rules();
-    let before = std::fs::read_to_string(&log).unwrap().len();
-    tts.phonemize("I read it.");
-    assert_eq!(std::fs::read_to_string(&log).unwrap().len(), before, "rule hits are not logged");
+    tts.phonemize("They live here.");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), before, "rule hits are not logged");
+
+    let kept = "The content of NNq is close. We live here, Glorbix.";
+    tts = tts.with_rules(None).with_log(None);
+    let plain = tts.phonemize(kept);
+    std::fs::write(&rules, "content\tkeep\ttag=NN\nglorbix\tkeep\nre:^[a-z]{1,2}$\tkeep\nre:^[^aeiouy]+$\tkeep\n")
+        .unwrap();
+    tts = tts.with_rules(Some(rules.clone())).with_log(Some(log.clone()));
+    assert_eq!(tts.phonemize(kept), plain, "keep rules leave the phonemes alone");
+    let text = std::fs::read_to_string(&log).unwrap();
+    let new: Vec<&str> = text.lines().skip(before.lines().count()).map(|l| l.split('\t').nth(2).unwrap()).collect();
+    assert_eq!(new, ["close", "live"], "content, the NNq parts and Glorbix are kept; {text}");
+    let words = tts.words(kept);
+    assert_eq!(words.iter().find(|w| w.text == "Nq").unwrap().keep, Some(4));
+    assert_eq!(words.iter().find(|w| w.text == "content").unwrap().keep, Some(1));
 
     tts = tts.with_log(Some(PathBuf::from("/proc/speako/decisions.tsv"))).with_rules(None);
     assert_eq!(tts.phonemize("I read it."), ["I ɹˈid ɪt."]);

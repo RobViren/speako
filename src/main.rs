@@ -10,6 +10,10 @@ speako g2p                       stdin lines to phoneme chunks, tab separated
 speako rules check [FILE]        lint the rules file; exit 1 on problems
 speako rules add WORD IPA [WHEN] [NOTE]
                                  validate and append a rule
+speako rules accept WORD [WHEN] [NOTE]
+                                 append a keep rule: the reading is fine, stop logging it
+speako log summary [FILE]        log rows by word with counts and a sample, minus rows the rules handle now
+speako log clear                 empty the log after an audit
 speako paths                     config, weights, rules and log locations
 speako bench FILE                time each line of FILE (best of 3): first audio, total, real time factor;
                                  then idle CPU of the loaded engine
@@ -76,6 +80,7 @@ fn main() {
         "say" => say(&config, &args),
         "g2p" => g2p(&config, &args),
         "rules" => rules_cmd(&config, &args),
+        "log" => log_cmd(&config, &args),
         "paths" => paths(&config),
         "bench" => bench(&config, &args),
         _ => {
@@ -109,7 +114,11 @@ fn say(config: &Config, args: &Args) {
         let text = input_text(args);
         println!("word\ttag\tsource\tdetail\tphonemes\talternatives");
         for w in tts.words(&text).iter().filter(|w| w.kind() != "punct") {
-            println!("{}\t{}\t{}\t{}\t{}\t{}", w.text, w.tag, w.kind(), w.source, w.phonemes, w.alternatives.join("|"));
+            let detail = match w.keep {
+                Some(l) => format!("{} keep:{l}", w.source),
+                None => w.source.clone(),
+            };
+            println!("{}\t{}\t{}\t{detail}\t{}\t{}", w.text, w.tag, w.kind(), w.phonemes, w.alternatives.join("|"));
         }
         for c in tts.phonemize(&text) {
             println!("chunk\t{c}");
@@ -234,9 +243,14 @@ fn rules_cmd(config: &Config, args: &Args) {
                 exit(1);
             }
         }
-        Some("add") if (3..=5).contains(&args.rest.len()) => {
+        Some(cmd @ ("add" | "accept")) if (2..=5).contains(&args.rest.len()) => {
             let f = |i: usize| args.rest.get(i).map_or("", String::as_str);
-            match rules::add(&config.rules, f(1), f(2), f(3), f(4)) {
+            let r = match (cmd, args.rest.len()) {
+                ("add", 3..) => rules::add(&config.rules, f(1), f(2), f(3), f(4)),
+                ("accept", ..=4) => rules::add(&config.rules, f(1), rules::KEEP, f(2), f(3)),
+                _ => die("usage: speako rules add WORD IPA [WHEN] [NOTE] | speako rules accept WORD [WHEN] [NOTE]"),
+            };
+            match r {
                 Ok(n) => println!("{}:{n}: added", config.rules.display()),
                 Err(e) => {
                     eprintln!("speako: {e}");
@@ -244,7 +258,48 @@ fn rules_cmd(config: &Config, args: &Args) {
                 }
             }
         }
-        _ => die("usage: speako rules check [FILE] | speako rules add WORD IPA [WHEN] [NOTE]"),
+        _ => {
+            die("usage: speako rules check [FILE] | rules add WORD IPA [WHEN] [NOTE] | rules accept WORD [WHEN] [NOTE]")
+        }
+    }
+}
+
+fn log_cmd(config: &Config, args: &Args) {
+    match args.rest.first().map(String::as_str) {
+        Some("summary") => {
+            let path = args.rest.get(1).map_or_else(|| config.log.clone(), PathBuf::from);
+            let mut text = String::new();
+            let mut rotated = path.as_os_str().to_owned();
+            rotated.push(".1");
+            for p in [PathBuf::from(rotated), path.clone()] {
+                match std::fs::read(&p) {
+                    Ok(b) => text += &String::from_utf8_lossy(&b),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => die(&format!("{}: {e}", p.display())),
+                }
+            }
+            let s = speako::log::summary(&text, &Rules::load(&config.rules), 120);
+            println!("n\tsource\tword\ttag\tipa\talternatives\tmargin\tsentence");
+            for g in &s.groups {
+                let margin = g.margin.map_or(String::new(), |m| m.to_string());
+                println!(
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{margin}\t{}",
+                    g.count, g.source, g.word, g.tags, g.ipas, g.alternatives, g.sentence
+                );
+            }
+            println!(
+                "# {} words left; {} rows, {} handled by rules, {} bad lines",
+                s.groups.len(),
+                s.rows,
+                s.handled,
+                s.bad
+            );
+        }
+        Some("clear") if args.rest.len() == 1 => {
+            speako::log::clear(&config.log).unwrap_or_else(|e| die(&format!("{}: {e}", config.log.display())));
+            println!("{}: cleared", config.log.display());
+        }
+        _ => die("usage: speako log summary [FILE] | speako log clear"),
     }
 }
 

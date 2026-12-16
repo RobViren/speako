@@ -5,7 +5,7 @@ use speako::{Pool, Weights};
 use libfuzzer_sys::fuzz_target;
 use std::sync::LazyLock;
 
-static TTS: LazyLock<Tts> = LazyLock::new(|| Tts::new(&Weights::tts(), Pool::new(4)).unwrap());
+static TTS: LazyLock<Tts> = LazyLock::new(|| Tts::new(&Weights::tts(), Pool::new(4)).unwrap().with_log(None));
 
 fuzz_target!(|x: (&str, f32, bool)| {
     let (text, speed, as_phonemes) = x;
